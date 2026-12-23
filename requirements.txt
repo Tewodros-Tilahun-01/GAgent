@@ -1,0 +1,5 @@
+gradio
+requests
+langgraph
+langchain-core
+langchain-openai
