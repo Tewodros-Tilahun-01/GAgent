@@ -111,6 +111,10 @@ def download_attachment(task_id: str) -> str:
             pass
     elif extension in {".xlsx", ".xls"}:
         lines.append("Use xlsx_reader with this local path to read the spreadsheet.")
+    elif extension == ".pdf":
+        lines.append("Use pdf_reader with this local path to extract the PDF text.")
+    elif extension in {".txt", ".csv", ".json", ".md", ".html", ".xml", ".yaml", ".yml", ".log"}:
+        lines.append("Use file_reader with this local path to read the file.")
     elif extension in {".mp3", ".wav"}:
         lines.append("This is an audio file; no speech-to-text capability is available.")
     elif extension in {".png", ".jpg", ".jpeg"}:
