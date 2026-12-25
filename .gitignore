@@ -46,3 +46,9 @@ coverage.xml
 .idea/
 .DS_Store
 Thumbs.db
+
+# Project-specific
+checkpoints/
+attachments/
+RULES.md
+PROJECT_STATUS.md
