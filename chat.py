@@ -199,33 +199,81 @@ def chat_fn(message: str, history: list, session_id: str, show_calls: bool, show
 
 
 # ============================================================================
-# GRADIO UI WITH LIVE VERBOSITY CONTROLS
+# GRADIO UI
 # ============================================================================
 
-with gr.Blocks() as demo:
+with gr.Blocks(title="GAgent") as demo:
     session_state = gr.State(value=lambda: str(uuid4()))
     
-    with gr.Row():
-        with gr.Column(scale=4):
-            gr.Markdown("# GAgent")
-            gr.Markdown("Ask questions and see the agent's tool calls and results as it works.")
-        with gr.Column(scale=1):
+    gr.Markdown(
+        """
+        <div style="text-align: center;">
+            <h1>🤖 GAgent</h1>
+            <p>Research agent with web search, file analysis, and code execution.</p>
+        </div>
+        """
+    )
+    
+    # Settings at the top (compact, collapsible)
+    with gr.Accordion("⚙️ Settings", open=False):
+        with gr.Row():
             show_calls_checkbox = gr.Checkbox(
                 label="Show tool calls",
                 value=DEFAULT_SHOW_TOOL_CALLS,
-                info="Display tool names and arguments"
             )
             show_results_checkbox = gr.Checkbox(
                 label="Show tool results",
                 value=DEFAULT_SHOW_TOOL_RESULTS,
-                info="Display tool outputs"
             )
     
-    gr.ChatInterface(
-        chat_fn,
-        additional_inputs=[session_state, show_calls_checkbox, show_results_checkbox],
+    # Main chat interface
+    chatbot = gr.Chatbot(label="Chat", height=450)
+
+    with gr.Row():
+        # Message input
+        msg = gr.Textbox(
+            placeholder="Write a message...",
+            show_label=False,
+            scale=10,
+            container=False
+        )
+        
+        # Send button
+        submit_btn = gr.Button("Send", scale=0, min_width=80, variant="primary")
+    
+    # Chat handler wrapper
+    def respond(message, history, session_id, show_calls, show_results):
+        """Handle chat messages and stream responses."""
+        if not message.strip():
+            return history
+        
+        # Stream responses from the agent
+        for new_messages in chat_fn(message, history, session_id, show_calls, show_results):
+            yield new_messages
+    
+    # Wire up the chat - submit button
+    submit_btn.click(
+        respond,
+        inputs=[msg, chatbot, session_state, show_calls_checkbox, show_results_checkbox],
+        outputs=[chatbot]
+    ).then(
+        lambda: "",
+        outputs=[msg]
+    )
+    
+    # Wire up the chat - enter key
+    msg.submit(
+        respond,
+        inputs=[msg, chatbot, session_state, show_calls_checkbox, show_results_checkbox],
+        outputs=[chatbot]
+    ).then(
+        lambda: "",
+        outputs=[msg]
     )
 
 
 if __name__ == "__main__":
-    demo.launch()
+    demo.launch(
+        css="""
+        """
+    )

@@ -10,8 +10,8 @@ class BasicAgent:
     def __init__(self):
         print("BasicAgent initialized.")
 
-    def __call__(self, question: str) -> str:
-        return run_agent(question)
+    def __call__(self, question: str, task_id: str | None = None) -> str:
+        return run_agent(question, task_id=task_id)
 
 def run_and_submit_all(username: str, space_id: str):
     api_url = DEFAULT_API_URL
@@ -33,7 +33,7 @@ def run_and_submit_all(username: str, space_id: str):
         question_text = item.get("question")
         if not task_id or question_text is None:
             continue
-        submitted_answer = agent(question_text)
+        submitted_answer = agent(question_text, task_id=task_id)
         answers_payload.append({"task_id": task_id, "submitted_answer": submitted_answer})
         print(f"{task_id}: {submitted_answer}")
 
