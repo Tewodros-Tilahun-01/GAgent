@@ -21,7 +21,7 @@ def web_search(query: str) -> str:
 
     try:
         results = DDGS().text(query, max_results=5, backend="api")
-        
+
         if not results:
             return json.dumps({"error": f"No search results found for: {query}"})
 

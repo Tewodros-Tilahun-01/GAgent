@@ -1,14 +1,18 @@
 """Execute Python code safely in a sandboxed environment."""
 
+import os
 import subprocess
-import tempfile
 from pathlib import Path
+
 from langchain_core.tools import tool
+
+
+DOCKER_IMAGE = os.getenv("PYTHON_SANDBOX_IMAGE", "python:3.12-slim")
 
 
 @tool
 def python_executor(file_name: str) -> str:
-    """Execute a Python file and return its output.
+    """Execute a Python file in an isolated Docker container.
     
     Args:
         file_name: Name of the Python file to execute (e.g., 'script.py' or 'task_id.py')
@@ -32,17 +36,28 @@ def python_executor(file_name: str) -> str:
             return f"Error: Python file '{file_name}' not found."
     
     try:
-        # Read the code
-        code = file_path.read_text(encoding="utf-8")
-        
-        # Execute in a sandboxed subprocess with timeout
+        # Pass the script as a read-only mount and invoke Python directly.
+        # No shell is used, and the container has no network access.
+        command = [
+            "docker", "run", "--rm",
+            "--network", "none",
+            "--read-only",
+            "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,size=64m",
+            "--memory", "256m",
+            "--cpus", "1",
+            "--pids-limit", "64",
+            "--cap-drop", "ALL",
+            "--security-opt", "no-new-privileges",
+            "--mount", f"type=bind,src={file_path},dst=/sandbox/script.py,readonly",
+            "--workdir", "/sandbox",
+            DOCKER_IMAGE,
+            "python", "-B", "/sandbox/script.py",
+        ]
         result = subprocess.run(
-            ["python3", "-c", code],
+            command,
             capture_output=True,
             text=True,
-            timeout=30,  # 30 second timeout
-            cwd=tempfile.gettempdir(),  # Run in temp directory
-            env={"PYTHONPATH": ""},  # Minimal environment
+            timeout=30,
         )
         
         # Combine stdout and stderr
@@ -60,5 +75,7 @@ def python_executor(file_name: str) -> str:
         
     except subprocess.TimeoutExpired:
         return "Error: Python execution timed out (30 second limit)."
+    except FileNotFoundError:
+        return "Error: Docker is not installed or is not available on PATH."
     except Exception as exc:
         return f"Error executing Python code: {exc}"

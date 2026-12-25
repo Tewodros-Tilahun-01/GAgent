@@ -7,7 +7,7 @@ from uuid import uuid4
 import gradio as gr
 from langchain_core.messages import AIMessage, ToolMessage
 
-from agent import app
+from agent import MAX_TOOL_CALLS, app
 
 # ============================================================================
 # UI CONFIGURATION CONSTANTS
@@ -155,8 +155,13 @@ def add_tool_result_to_ui(visible_messages: list, chunk: ToolMessage, show_resul
 
 def chat_fn(message: str, history: list, session_id: str, show_calls: bool, show_results: bool):
     """Stream tool activity and the final answer for this browser session."""
-    config = {"configurable": {"thread_id": session_id}}
-    visible_messages: list[gr.ChatMessage] = []
+    config = {
+        "configurable": {"thread_id": session_id},
+        "recursion_limit": MAX_TOOL_CALLS,
+    }
+    visible_messages: list[gr.ChatMessage] = [
+        gr.ChatMessage(role="user", content=message)
+    ]
     final_answer_index: int | None = None
 
     for chunk, _metadata in app.stream(
@@ -204,6 +209,7 @@ def chat_fn(message: str, history: list, session_id: str, show_calls: bool, show
 
 with gr.Blocks(title="GAgent") as demo:
     session_state = gr.State(value=lambda: str(uuid4()))
+    pending_message = gr.State("")
     
     gr.Markdown(
         """
@@ -227,15 +233,18 @@ with gr.Blocks(title="GAgent") as demo:
             )
     
     # Main chat interface
-    chatbot = gr.Chatbot(label="Chat", height=450)
+    chatbot = gr.Chatbot(label="Chat", height=450, elem_id="chat-history")
 
-    with gr.Row():
+    with gr.Row(elem_id="input-row"):
         # Message input
         msg = gr.Textbox(
             placeholder="Write a message...",
             show_label=False,
             scale=10,
-            container=False
+            container=False,
+            lines=1,
+            max_lines=4,
+            elem_id="message-input",
         )
         
         # Send button
@@ -250,30 +259,42 @@ with gr.Blocks(title="GAgent") as demo:
         # Stream responses from the agent
         for new_messages in chat_fn(message, history, session_id, show_calls, show_results):
             yield new_messages
-    
+
+    def capture_and_clear(message):
+        """Preserve the submitted text for processing and clear the input immediately."""
+        return message, ""
+
     # Wire up the chat - submit button
     submit_btn.click(
-        respond,
-        inputs=[msg, chatbot, session_state, show_calls_checkbox, show_results_checkbox],
-        outputs=[chatbot]
+        capture_and_clear,
+        inputs=[msg],
+        outputs=[pending_message, msg],
+        queue=False,
     ).then(
-        lambda: "",
-        outputs=[msg]
+        respond,
+        inputs=[pending_message, chatbot, session_state, show_calls_checkbox, show_results_checkbox],
+        outputs=[chatbot],
     )
     
     # Wire up the chat - enter key
     msg.submit(
-        respond,
-        inputs=[msg, chatbot, session_state, show_calls_checkbox, show_results_checkbox],
-        outputs=[chatbot]
+        capture_and_clear,
+        inputs=[msg],
+        outputs=[pending_message, msg],
+        queue=False,
     ).then(
-        lambda: "",
-        outputs=[msg]
+        respond,
+        inputs=[pending_message, chatbot, session_state, show_calls_checkbox, show_results_checkbox],
+        outputs=[chatbot],
     )
 
 
 if __name__ == "__main__":
     demo.launch(
         css="""
+   
+       
+
+
         """
     )

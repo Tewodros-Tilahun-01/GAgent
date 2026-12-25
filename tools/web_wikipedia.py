@@ -62,7 +62,7 @@ def wikipedia_search(query: str) -> str:
         return json.dumps({
             "title": top_title,
             "url": f"https://en.wikipedia.org/wiki/{urllib.parse.quote(top_title.replace(' ', '_'))}",
-            "extract": extract[:2000] + "..." if len(extract) > 2000 else extract,
+            "extract": extract[:12000] + "..." if len(extract) > 12000 else extract,
             "other_matches": [r["title"] for r in search_results[1:]],
         }, ensure_ascii=False, indent=2)
 

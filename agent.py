@@ -21,6 +21,8 @@ from tools.calculator import calculator
 from tools.file_reader import file_reader
 from tools.pdf_reader import pdf_reader
 
+MAX_TOOL_CALLS = 30
+
 
 # ---------------------------------------------------------------------------
 # State
@@ -55,9 +57,12 @@ AGENT_CONTEXT = """You are GAgent, a helpful research assistant.
 
 How to work:
 - Understand the exact question and any requested answer format before researching.
+- Only invoke a tool if its result can change or materially verify the answer.
+- Fetch primary structured data (tables, official records, or the requested source section) before reasoning from summaries or snippets.
+- On tool failure, change strategy; do not repeat the same tool call with only a minor rewording.
 - For current, obscure, or source-specific facts, use web_search to locate useful sources.
 - For academic or research-paper questions, use arxiv_search to find arXiv papers.
-- For encyclopedia facts, use wikipedia_search to look up Wikipedia articles.
+- For encyclopedia facts, use wikipedia_search first. wikipedia_search is only the Wikipedia search step and its extract may be incomplete. When it returns a Wikipedia URL, use web_fetch on that URL to inspect the full article and the requested section before answering. Do not use web_search merely to locate or re-search the same Wikipedia article.
 - Use web_fetch to inspect relevant pages. Prefer primary sources, official records, and the source named by the question.
 - For ordinary arithmetic and numeric expressions, use calculator, which evaluates expressions with numexpr. Do not calculate arithmetic mentally.
 - You receive each question with its task_id. The only supported way to obtain a task attachment is download_attachment(task_id). If the question mentions an attached file, FIRST call download_attachment(task_id), then pass the returned local path to the matching reader or processor. Use xlsx_reader for Excel (.xlsx/.xls) files, python_executor for Python (.py) files, file_reader for normal text files, and pdf_reader for PDF files. Do not guess file contents or expect a user-uploaded file.
@@ -72,8 +77,8 @@ Answer style:
 - Follow constraints such as first name only, comma-separated values, ordering, notation, or decimal formatting exactly.
 - Include source links when useful and when the requested answer format allows them.
 - If the available tools cannot inspect a required image, audio recording, video, or attachment, say what capability is missing instead of guessing.
-- At the end of your reply, output exactly one line: FINAL ANSWER: [your final answer]
-- YOUR FINAL ANSWER should be a number OR as few words as possible OR a comma separated list of numbers and/or strings.
+- Output only the answer, with no labels, prefixes, explanations, or surrounding commentary unless the question explicitly requests otherwise.
+- The answer should be a number, a few words, or a comma separated list of numbers and/or strings.
 - If you are asked for a number, don't use comma to write your number neither use units such as $ or percent sign unless specified otherwise.
 - If you are asked for a string, don't use articles, neither abbreviations (e.g. for cities), and write the digits in plain text unless specified otherwise.
 - If you are asked for a comma separated list, apply the above rules depending of whether the element to be put in the list is a number or a string.
@@ -85,7 +90,19 @@ def call_llm(state: AgentState) -> AgentState:
     messages = state["messages"]
     if not any(isinstance(message, SystemMessage) for message in messages):
         messages = [SystemMessage(content=AGENT_CONTEXT), *messages]
-    response = llm.invoke(messages)
+    try:
+        response = llm.invoke(messages)
+    except Exception as exc:
+        # A transient provider/network failure should end this turn cleanly
+        # instead of propagating through LangGraph and crashing the UI.
+        response = AIMessage(
+            content=(
+                "I could not complete this request because the language-model "
+                f"service was temporarily unavailable ({type(exc).__name__}). "
+                "Please try again.\n"
+                "Temporary network error"
+            )
+        )
     return {"messages": [response]}
 
 
@@ -143,7 +160,10 @@ def run_agent(question: str, task_id: str | None = None, history: list | None = 
                 HumanMessage(content=question),
             ]
         },
-        {"configurable": {"thread_id": "default"}}
+        {
+            "configurable": {"thread_id": "default"},
+            "recursion_limit": MAX_TOOL_CALLS,
+        }
     )
     last = result["messages"][-1]
     return last.content if isinstance(last, AIMessage) else str(last)

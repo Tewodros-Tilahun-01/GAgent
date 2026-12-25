@@ -52,3 +52,5 @@ checkpoints/
 attachments/
 RULES.md
 PROJECT_STATUS.md
+artifacts
+tests
