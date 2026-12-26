@@ -1,7 +1,6 @@
 """Gradio chat UI with per-session LangGraph conversation memory."""
 
 import json
-from typing import Callable
 from uuid import uuid4
 
 import gradio as gr
@@ -9,24 +8,17 @@ from langchain_core.messages import AIMessage, ToolMessage
 
 from agent import MAX_TOOL_CALLS, app
 
-# ============================================================================
-# UI CONFIGURATION CONSTANTS
-# ============================================================================
-
-# Content truncation settings
 MAX_DISPLAY_CHARS = 2000
 TRUNCATE_AT_CHARS = 1800
-
-# Default verbosity (can be overridden by UI checkboxes)
 DEFAULT_SHOW_TOOL_CALLS = True
 DEFAULT_SHOW_TOOL_RESULTS = True
 
+# UI Constants
+CHAT_HEIGHT = 450
+MESSAGE_INPUT_SCALE = 10
+SUBMIT_BUTTON_WIDTH = 80
 
-# ============================================================================
-# TOOL RESULT FORMATTERS - Pluggable per tool name
-# ============================================================================
-
-def format_search_results(data: dict, tool_name: str) -> tuple[str, str]:
+def format_search_results(data: dict) -> str:
     """Format structured search results (title + URL only, no snippets)."""
     results = data.get("results", [])
     formatted_lines = []
@@ -39,26 +31,7 @@ def format_search_results(data: dict, tool_name: str) -> tuple[str, str]:
                 formatted_lines.append(f"   {url}")
     
     content = "\n".join(formatted_lines) if formatted_lines else json.dumps(data, ensure_ascii=False, indent=2)
-    icon = "🔍"
-    return content, icon
-
-
-def format_error(data: dict, tool_name: str) -> tuple[str, str]:
-    """Format error messages."""
-    content = f"Error: {data['error']}"
-    icon = "⚠️"
-    return content, icon
-
-
-# Registry of tool-specific formatters
-TOOL_FORMATTERS: dict[str, Callable[[dict, str], tuple[str, str]]] = {
-    "web_search": format_search_results,
-}
-
-
-# ============================================================================
-# TOOL DISPLAY FUNCTIONS
-# ============================================================================
+    return content
 
 def add_tool_call_to_ui(visible_messages: list, tool_call: dict, show_calls: bool) -> None:
     """Add a tool call message to the UI (if enabled)."""
@@ -95,56 +68,26 @@ def add_tool_result_to_ui(visible_messages: list, chunk: ToolMessage, show_resul
         except (TypeError, ValueError):
             content = repr(content)
     
-    # Try to parse as JSON for structured display
+    title = f"📤 Result from {chunk.name}"
     try:
         data = json.loads(content)
-        
-        # Handle error format (common to all tools)
         if isinstance(data, dict) and "error" in data:
-            display_content, icon = format_error(data, chunk.name)
-            visible_messages.append(
-                gr.ChatMessage(
-                    role="assistant",
-                    content=display_content,
-                    metadata={"title": f"{icon} {chunk.name}"},
-                )
-            )
-            return
-        
-        # Check for tool-specific formatter
-        if isinstance(data, dict) and "results" in data and chunk.name in TOOL_FORMATTERS:
-            formatter = TOOL_FORMATTERS[chunk.name]
-            display_content, icon = formatter(data, chunk.name)
-            visible_messages.append(
-                gr.ChatMessage(
-                    role="assistant",
-                    content=display_content,
-                    metadata={"title": f"{icon} Results from {chunk.name}"},
-                )
-            )
-            return
-        
-        # Generic structured data - show as formatted JSON
+            content, title = f"Error: {data['error']}", f"⚠️ {chunk.name}"
+        elif isinstance(data, dict) and "results" in data and chunk.name == "web_search":
+            content, title = format_search_results(data), f"🔍 Results from {chunk.name}"
         else:
             content = json.dumps(data, ensure_ascii=False, indent=2, default=str)
-    
     except (json.JSONDecodeError, ValueError):
-        # Not JSON - treat as plain text
         pass
-    
-    # Truncate long content using constants
-    if len(content) <= MAX_DISPLAY_CHARS:
-        display_content = content
-    else:
-        truncated_chars = len(content) - TRUNCATE_AT_CHARS
-        display_content = content[:TRUNCATE_AT_CHARS] + f"\n\n... [Truncated {truncated_chars} more characters]"
-    
-    # Display with code block for structured data
+
+    if len(content) > MAX_DISPLAY_CHARS:
+        removed = len(content) - TRUNCATE_AT_CHARS
+        content = f"{content[:TRUNCATE_AT_CHARS]}\n\n... [Truncated {removed} more characters]"
     visible_messages.append(
         gr.ChatMessage(
             role="assistant",
-            content=f"```\n{display_content}\n```",
-            metadata={"title": f"📤 Result from {chunk.name}"},
+            content=f"```\n{content}\n```",
+            metadata={"title": title},
         )
     )
 
@@ -153,16 +96,58 @@ def add_tool_result_to_ui(visible_messages: list, chunk: ToolMessage, show_resul
 # CHAT FUNCTION
 # ============================================================================
 
-def chat_fn(message: str, history: list, session_id: str, show_calls: bool, show_results: bool):
+def _visible_history(history: list | None) -> list[gr.ChatMessage]:
+    """Convert the Chatbot history into messages that can be extended while streaming."""
+    visible_messages: list[gr.ChatMessage] = []
+
+    for item in history or []:
+        if isinstance(item, gr.ChatMessage):
+            visible_messages.append(item)
+            continue
+
+        if isinstance(item, dict):
+            role = item.get("role")
+            content = item.get("content")
+            if role in {"user", "assistant"} and content is not None:
+                visible_messages.append(
+                    gr.ChatMessage(
+                        role=role,
+                        content=content,
+                        metadata=item.get("metadata"),
+                    )
+                )
+            continue
+
+        # Support the older Chatbot tuple format as well.
+        if isinstance(item, (tuple, list)) and len(item) == 2:
+            user_text, assistant_text = item
+            if user_text:
+                visible_messages.append(
+                    gr.ChatMessage(role="user", content=user_text)
+                )
+            if assistant_text:
+                visible_messages.append(
+                    gr.ChatMessage(role="assistant", content=assistant_text)
+                )
+
+    return visible_messages
+
+
+def chat_fn( message: str, history: list,  session_id: str,  show_calls: bool,  show_results: bool) -> gr.ChatMessage:
     """Stream tool activity and the final answer for this browser session."""
     config = {
         "configurable": {"thread_id": session_id},
         "recursion_limit": MAX_TOOL_CALLS,
     }
-    visible_messages: list[gr.ChatMessage] = [
-        gr.ChatMessage(role="user", content=message)
-    ]
+    # Keep the existing rendered transcript. Replacing it with only the current
+    # turn causes previous messages to disappear after every submission.
+    visible_messages = _visible_history(history)
+    visible_messages.append(gr.ChatMessage(role="user", content=message))
     final_answer_index: int | None = None
+
+    # Render the submitted message before waiting for the first model/tool
+    # event, so the UI gives immediate feedback after Send or Enter is pressed.
+    yield list(visible_messages)
 
     for chunk, _metadata in app.stream(
         {"messages": [("user", message)]},
@@ -210,6 +195,7 @@ def chat_fn(message: str, history: list, session_id: str, show_calls: bool, show
 with gr.Blocks(title="GAgent") as demo:
     session_state = gr.State(value=lambda: str(uuid4()))
     pending_message = gr.State("")
+    is_running = gr.State(False)
     
     gr.Markdown(
         """
@@ -233,14 +219,14 @@ with gr.Blocks(title="GAgent") as demo:
             )
     
     # Main chat interface
-    chatbot = gr.Chatbot(label="Chat", height=450, elem_id="chat-history")
+    chatbot = gr.Chatbot(label="Chat", height=CHAT_HEIGHT, elem_id="chat-history")
 
     with gr.Row(elem_id="input-row"):
         # Message input
         msg = gr.Textbox(
             placeholder="Write a message...",
             show_label=False,
-            scale=10,
+            scale=MESSAGE_INPUT_SCALE,
             container=False,
             lines=1,
             max_lines=4,
@@ -248,52 +234,114 @@ with gr.Blocks(title="GAgent") as demo:
         )
         
         # Send button
-        submit_btn = gr.Button("Send", scale=0, min_width=80, variant="primary")
+        submit_btn = gr.Button(
+            "Send", 
+            scale=0, 
+            min_width=SUBMIT_BUTTON_WIDTH, 
+            variant="primary", 
+            elem_id="submit-button"
+        )
     
     # Chat handler wrapper
     def respond(message, history, session_id, show_calls, show_results):
         """Handle chat messages and stream responses."""
         if not message.strip():
-            return history
-        
-        # Stream responses from the agent
+            yield history, gr.Button("Send", variant="primary"), False
+            return
+        yield history, gr.Button("Stop", variant="stop"), True
         for new_messages in chat_fn(message, history, session_id, show_calls, show_results):
-            yield new_messages
+            yield new_messages, gr.Button("Stop", variant="stop"), True
+        yield new_messages, gr.Button("Send", variant="primary"), False
 
-    def capture_and_clear(message):
-        """Preserve the submitted text for processing and clear the input immediately."""
+    def clear_and_save_message(message):
+        """Save message to pending state and clear input."""
         return message, ""
 
-    # Wire up the chat - submit button
-    submit_btn.click(
-        capture_and_clear,
-        inputs=[msg],
-        outputs=[pending_message, msg],
-        queue=False,
+    def set_running():
+        """Update UI to show processing state."""
+        return gr.Button("Stop", variant="stop"), True
+
+    def set_idle():
+        """Update UI to show idle state."""
+        return gr.Button("Send", variant="primary"), False
+
+    def handle_submit(inputs):
+        """Common handler for both button click and Enter key."""
+        return (
+            clear_and_save_message(inputs["msg"]),
+            set_running(),
+            respond(
+                inputs["pending_message"],
+                inputs["chatbot"],
+                inputs["session_id"],
+                inputs["show_calls"],
+                inputs["show_results"],
+            ),
+        )
+
+    # Wire up submit button
+    submit_response = submit_btn.click(
+        clear_and_save_message, 
+        [msg], 
+        [pending_message, msg], 
+        queue=False
+    ).then(
+        set_running, 
+        None, 
+        [submit_btn, is_running], 
+        queue=False
     ).then(
         respond,
-        inputs=[pending_message, chatbot, session_state, show_calls_checkbox, show_results_checkbox],
-        outputs=[chatbot],
+        [pending_message, chatbot, session_state, show_calls_checkbox, show_results_checkbox],
+        [chatbot, submit_btn, is_running],
     )
     
-    # Wire up the chat - enter key
-    msg.submit(
-        capture_and_clear,
-        inputs=[msg],
-        outputs=[pending_message, msg],
-        queue=False,
+    # Wire up Enter key
+    enter_response = msg.submit(
+        clear_and_save_message, 
+        [msg], 
+        [pending_message, msg], 
+        queue=False
+    ).then(
+        set_running, 
+        None, 
+        [submit_btn, is_running], 
+        queue=False
     ).then(
         respond,
-        inputs=[pending_message, chatbot, session_state, show_calls_checkbox, show_results_checkbox],
-        outputs=[chatbot],
+        [pending_message, chatbot, session_state, show_calls_checkbox, show_results_checkbox],
+        [chatbot, submit_btn, is_running],
+    )
+
+    # Allow clicking the button again to cancel the active generation
+    submit_btn.click(
+        set_idle,
+        None,
+        [submit_btn, is_running],
+        cancels=[submit_response, enter_response],
+        queue=False,
+        trigger_mode="multiple",
     )
 
 
 if __name__ == "__main__":
     demo.launch(
         css="""
-   
-       
+        #submit-button[data-variant="stop"]::before {
+            content: "";
+            display: inline-block;
+            width: 0.8rem;
+            height: 0.8rem;
+            margin-right: 0.45rem;
+            border: 2px solid currentColor;
+            border-top-color: transparent;
+            border-radius: 50%;
+            animation: gagent-spin 0.8s linear infinite;
+        }
+
+        @keyframes gagent-spin {
+            to { transform: rotate(360deg); }
+        }
 
 
         """

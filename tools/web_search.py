@@ -20,7 +20,7 @@ def web_search(query: str) -> str:
             return json.dumps({"error": "ddgs package is not installed. Run: pip install ddgs"})
 
     try:
-        results = DDGS().text(query, max_results=5, backend="api")
+        results = DDGS(timeout=20).text(query, max_results=5, backend="auto")
 
         if not results:
             return json.dumps({"error": f"No search results found for: {query}"})

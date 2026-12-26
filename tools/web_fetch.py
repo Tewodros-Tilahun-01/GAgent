@@ -1,6 +1,7 @@
 """Fetch a web page and return its readable main text, with paging and in-page search."""
 
 from functools import lru_cache
+import re
 from urllib.parse import urlparse
 
 import requests
@@ -57,8 +58,6 @@ def _extract(html: bytes | str, encoding: str | None = None) -> str:
 
     lines = (" ".join(line.split()) for line in root.get_text().split("\n"))
     return "\n".join(line for line in lines if line)
-
-
 @lru_cache(maxsize=32)
 def _download(url: str) -> str:
     """Download once per URL so paging and searching don't re-request it."""
@@ -96,8 +95,9 @@ def web_fetch(url: str, offset: int = 0, find: str = "") -> str:
         url: Exact HTTP or HTTPS URL returned by a search tool.
         offset: Character position to start from. Use the value given in a
             truncation notice to read the next part.
-        find: Word or short phrase to jump to (case-insensitive), searching
-            from offset. Use it on long pages when you know what to look for.
+        find: One or more literal words or phrases, separated by commas.
+            Matches are case-insensitive and searched from offset. Use this
+            on long pages to jump to any likely wording in the relevant passage.
     """
     url = url.strip()
     parsed = urlparse(url)
@@ -116,14 +116,28 @@ def web_fetch(url: str, offset: int = 0, find: str = "") -> str:
     start = max(offset, 0)
     note = ""
     if find:
-        hit = text.lower().find(find.lower(), start)
-        if hit == -1:
+        terms = [term.strip() for term in find.split(",") if term.strip()]
+        if not terms:
+            return "Error: find must contain at least one non-empty word or phrase."
+        # Treat terms literally; sort longer terms first so a shorter prefix
+        # does not mask a more informative alternative at the same position.
+        pattern = "|".join(re.escape(term) for term in sorted(terms, key=len, reverse=True))
+        matches = list(re.finditer(pattern, text[start:], flags=re.IGNORECASE))
+        if not matches:
             return (
-                f"'{find}' not found from offset {start} (page has {total} characters). "
-                "Try a shorter word, or read the page without 'find'."
+                f"None of {terms!r} found from offset {start} (page has {total} characters). "
+                "Try a shorter term, or read the page without 'find'."
             )
-        start = max(hit - _FIND_BEFORE, 0)
-        note = f"\nMatch at offset {hit}. To find the next one, use offset={hit + 1}."
+        hit_offsets = [start + match.start() for match in matches]
+        hit_terms = [match.group() for match in matches]
+        start = max(hit_offsets[0] - _FIND_BEFORE, 0)
+        listed = ", ".join(
+            f"{term!r} at {position}"
+            for term, position in zip(hit_terms[:10], hit_offsets[:10])
+        )
+        if len(hit_offsets) > 10:
+            listed += f", and {len(hit_offsets) - 10} more matches"
+        note = f"\nMatches (first 10): {listed}. To continue, use offset={hit_offsets[0] + 1}."
     if start >= total:
         return f"Offset {start} is past the end of the page ({total} characters)."
 
