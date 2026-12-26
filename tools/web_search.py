@@ -10,17 +10,18 @@ def web_search(query: str) -> str:
     query = query.strip()
     if not query:
         return json.dumps({"error": "Search error: query is empty."})
-
     try:
         from ddgs import DDGS
+        from ddgs.exceptions import RatelimitException  
     except ImportError:
         try:
             from duckduckgo_search import DDGS
+            from duckduckgo_search.exceptions import RatelimitException  
         except ImportError:
             return json.dumps({"error": "ddgs package is not installed. Run: pip install ddgs"})
 
     try:
-        results = DDGS(timeout=20).text(query, max_results=5, backend="auto")
+        results = DDGS(timeout=15).text(query, max_results=10, backend="auto")
 
         if not results:
             return json.dumps({"error": f"No search results found for: {query}"})
@@ -46,5 +47,7 @@ def web_search(query: str) -> str:
         # Return JSON with structured results
         return json.dumps({"results": formatted_results}, ensure_ascii=False, indent=2)
         
+    except RatelimitException as exc:  
+        return json.dumps({"error": f"Rate limit reached, try again later: {exc}"})
     except Exception as exc:
         return json.dumps({"error": f"Search error: {exc}"})

@@ -15,7 +15,8 @@ def python_executor(file_name: str) -> str:
     """Execute a Python file in an isolated Docker container.
     
     Args:
-        file_name: Name of the Python file to execute (e.g., 'script.py' or 'task_id.py')
+        file_name: Path to an EXISTING .py file, such as a downloaded task attachment.
+            Do not invent file names. Only use this tool if a .py file was provided.
     
     Returns:
         The stdout output from the Python execution, or an error message.

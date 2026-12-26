@@ -1,7 +1,8 @@
 import os
 import requests
+from langgraph.errors import GraphRecursionError
 
-from agent import run_agent
+from agent import MAX_TOOL_CALLS, run_agent
 
 DEFAULT_API_URL = "https://agents-course-unit4-scoring.hf.space"
 
@@ -11,7 +12,13 @@ class BasicAgent:
         print("BasicAgent initialized.")
 
     def __call__(self, question: str, task_id: str | None = None) -> str:
-        return run_agent(question, task_id=task_id)
+        try:
+            return run_agent(question, task_id=task_id)
+        except GraphRecursionError:
+            return (
+                "I could not complete this request because I reached the "
+                f"{MAX_TOOL_CALLS}-step tool limit."
+            )
 
 def run_and_submit_all(username: str, space_id: str):
     api_url = DEFAULT_API_URL

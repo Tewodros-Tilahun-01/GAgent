@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import gradio as gr
 from langchain_core.messages import AIMessage, ToolMessage
-
+from langgraph.errors import GraphRecursionError
 from agent import MAX_TOOL_CALLS, app
 
 MAX_DISPLAY_CHARS = 2000
@@ -148,44 +148,55 @@ def chat_fn( message: str, history: list,  session_id: str,  show_calls: bool,  
     # Render the submitted message before waiting for the first model/tool
     # event, so the UI gives immediate feedback after Send or Enter is pressed.
     yield list(visible_messages)
-
-    for chunk, _metadata in app.stream(
-        {"messages": [("user", message)]},
-        config=config,
-        stream_mode="messages",
-    ):
-        # Handle tool calls
-        if isinstance(chunk, AIMessage) and chunk.tool_calls:
-            for tool_call in chunk.tool_calls:
-                add_tool_call_to_ui(visible_messages, tool_call, show_calls)
-            final_answer_index = None
-        
-        # Handle tool results
-        elif isinstance(chunk, ToolMessage):
-            add_tool_result_to_ui(visible_messages, chunk, show_results)
-            final_answer_index = None
-        
-        # Handle AI response text
-        elif isinstance(chunk, AIMessage) and chunk.content:
-            content = chunk.content
-            if not isinstance(content, str):
-                content = "".join(
-                    part.get("text", "") for part in content if isinstance(part, dict)
-                )
-            if not content:
-                continue
-            if final_answer_index is None:
-                visible_messages.append(gr.ChatMessage(role="assistant", content=content))
-                final_answer_index = len(visible_messages) - 1
-            else:
-                visible_messages[final_answer_index].content += content
-            yield list(visible_messages)
-
-        # Yield after tool calls/results
-        if isinstance(chunk, (AIMessage, ToolMessage)) and (
-            (isinstance(chunk, AIMessage) and chunk.tool_calls) or isinstance(chunk, ToolMessage)
+    try:
+        for chunk, _metadata in app.stream(
+            {"messages": [("user", message)]},
+            config=config,
+            stream_mode="messages",
         ):
-            yield list(visible_messages)
+            # Handle tool calls
+            if isinstance(chunk, AIMessage) and chunk.tool_calls:
+                for tool_call in chunk.tool_calls:
+                    add_tool_call_to_ui(visible_messages, tool_call, show_calls)
+                final_answer_index = None
+            
+            # Handle tool results
+            elif isinstance(chunk, ToolMessage):
+                add_tool_result_to_ui(visible_messages, chunk, show_results)
+                final_answer_index = None
+            
+            # Handle AI response text
+            elif isinstance(chunk, AIMessage) and chunk.content:
+                content = chunk.content
+                if not isinstance(content, str):
+                    content = "".join(
+                        part.get("text", "") for part in content if isinstance(part, dict)
+                    )
+                if not content:
+                    continue
+                if final_answer_index is None:
+                    visible_messages.append(gr.ChatMessage(role="assistant", content=content))
+                    final_answer_index = len(visible_messages) - 1
+                else:
+                    visible_messages[final_answer_index].content += content
+                yield list(visible_messages)
+
+            # Yield after tool calls/results
+            if isinstance(chunk, (AIMessage, ToolMessage)) and (
+                (isinstance(chunk, AIMessage) and chunk.tool_calls) or isinstance(chunk, ToolMessage)
+            ):
+                yield list(visible_messages)
+    except GraphRecursionError:
+        visible_messages.append(
+            gr.ChatMessage(
+                role="assistant",
+                content=(
+                    "I could not complete this request because I reached the "
+                    f"{MAX_TOOL_CALLS}-step tool limit."
+                ),
+            )
+        )
+        yield list(visible_messages)
 
 
 # ============================================================================
@@ -220,6 +231,7 @@ with gr.Blocks(title="GAgent") as demo:
     
     # Main chat interface
     chatbot = gr.Chatbot(label="Chat", height=CHAT_HEIGHT, elem_id="chat-history")
+    clear_btn = gr.Button("Clear chat", size="sm")
 
     with gr.Row(elem_id="input-row"):
         # Message input
@@ -264,6 +276,18 @@ with gr.Blocks(title="GAgent") as demo:
     def set_idle():
         """Update UI to show idle state."""
         return gr.Button("Send", variant="primary"), False
+
+    def clear_chat(session_id):
+        """Clear the rendered transcript and delete its agent checkpoint state."""
+        app.checkpointer.delete_thread(session_id)
+        return [], str(uuid4())
+
+    clear_btn.click(
+        clear_chat,
+        inputs=[session_state],
+        outputs=[chatbot, session_state],
+        queue=False,
+    )
 
     def handle_submit(inputs):
         """Common handler for both button click and Enter key."""
