@@ -1,6 +1,7 @@
 """Web search tool using the ddgs package."""
 
 import json
+import os
 from langchain_core.tools import tool
 
 
@@ -20,8 +21,10 @@ def web_search(query: str) -> str:
         except ImportError:
             return json.dumps({"error": "ddgs package is not installed. Run: pip install ddgs"})
 
+
+    backends = "duckduckgo,grokipedia,startpage"
     try:
-        results = DDGS(timeout=15).text(query, max_results=10, backend="auto")
+        results = DDGS(timeout=15).text(query, max_results=5, backend="auto")
 
         if not results:
             return json.dumps({"error": f"No search results found for: {query}"})
@@ -47,7 +50,7 @@ def web_search(query: str) -> str:
         # Return JSON with structured results
         return json.dumps({"results": formatted_results}, ensure_ascii=False, indent=2)
         
-    except RatelimitException as exc:  
+    except RatelimitException as exc:
         return json.dumps({"error": f"Rate limit reached, try again later: {exc}"})
     except Exception as exc:
         return json.dumps({"error": f"Search error: {exc}"})

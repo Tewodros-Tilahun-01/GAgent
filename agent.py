@@ -60,7 +60,7 @@ Before solving each question, internally decide whether tools are needed and cla
 Workflow:
 1. Identify the required answer type and exact format.
 2. Prefer the source named in the question and primary structured content such as tables, records, or relevant article sections.
-3. For general web questions, use web_search, then inspect promising results with web_fetch. Snippets and titles are leads, not evidence. Keep queries broad: at most one or two quoted phrases, other terms unquoted. Do not repeat a web_search with reworded queries. and if the same reslut is comming again read them with web_fetch
+3. For general web questions, use web_search, then inspect promising results with web_fetch. Snippets and titles are leads, not evidence. Keep queries broad: at most one or two quoted phrases, other terms unquoted. Do not repeat a web_search with reworded queries. and if the same reslut is comming again read them with web_fetch,dont do more than 3 concetive web_search with out making web_fetch tool call if web_search was returning some content
 4. Never invent or guess URLs. Use the exact URL returned by search with web_fetch.
 5. For Wikipedia, use wikipedia_search, then web_fetch on the returned URL. Do not use web_search for the same article.
 6. Truncated output is not a failure. Keep using web_fetch on the same URL with find="phrase one, phrase two" (comma-separated literal phrases) or offset. If a find term misses, retry with different words, synonyms, or shorter stems, not the same word. Do not start a new web_search because a page was truncated.
@@ -160,7 +160,19 @@ def run_agent(question: str, task_id: str | None = None, history: list | None = 
         }
     )
     last = result["messages"][-1]
-    return last.content if isinstance(last, AIMessage) else str(last)
+    if isinstance(last, AIMessage):
+        content = last.content
+        # Handle Gemini's structured content format
+        if isinstance(content, list):
+            text_parts = []
+            for part in content:
+                if isinstance(part, dict) and part.get("type") == "text":
+                    text_parts.append(part.get("text", ""))
+                elif isinstance(part, str):
+                    text_parts.append(part)
+            return "".join(text_parts)
+        return str(content)
+    return str(last)
 
 
 # Shared graph; the checkpointer separates conversations by configurable thread_id.

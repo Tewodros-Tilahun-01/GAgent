@@ -1,4 +1,5 @@
 import os
+import time
 import requests
 from langgraph.errors import GraphRecursionError
 
@@ -41,8 +42,12 @@ def run_and_submit_all(username: str, space_id: str):
         if not task_id or question_text is None:
             continue
         submitted_answer = agent(question_text, task_id=task_id)
+        # Ensure the answer is a plain string, not a list or dict
+        if not isinstance(submitted_answer, str):
+            submitted_answer = str(submitted_answer)
         answers_payload.append({"task_id": task_id, "submitted_answer": submitted_answer})
         print(f"{task_id}: {submitted_answer}")
+        time.sleep(30) 
 
     submission_data = {
         "username": username.strip(),

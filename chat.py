@@ -149,11 +149,12 @@ def chat_fn( message: str, history: list,  session_id: str,  show_calls: bool,  
     # event, so the UI gives immediate feedback after Send or Enter is pressed.
     yield list(visible_messages)
     try:
-        for chunk, _metadata in app.stream(
+        stream = app.stream(
             {"messages": [("user", message)]},
             config=config,
             stream_mode="messages",
-        ):
+        )
+        for chunk, _metadata in stream:
             # Handle tool calls
             if isinstance(chunk, AIMessage) and chunk.tool_calls:
                 for tool_call in chunk.tool_calls:
@@ -186,6 +187,10 @@ def chat_fn( message: str, history: list,  session_id: str,  show_calls: bool,  
                 (isinstance(chunk, AIMessage) and chunk.tool_calls) or isinstance(chunk, ToolMessage)
             ):
                 yield list(visible_messages)
+    except GeneratorExit:
+        # Handle graceful cancellation when user clicks Stop
+        # Don't try to add any new messages; just return
+        return
     except GraphRecursionError:
         visible_messages.append(
             gr.ChatMessage(

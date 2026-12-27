@@ -88,7 +88,7 @@ def _download(url: str) -> str:
 
 
 @tool
-def web_fetch(url: str, offset: int = 0, find: str = "") -> str:
+def web_fetch(url: str, offset: int = 0, find: str = "", position: str = "first") -> str:
     """Read a webpage, 12,000 characters at a time.
 
     Args:
@@ -96,8 +96,11 @@ def web_fetch(url: str, offset: int = 0, find: str = "") -> str:
         offset: Character position to start from. Use the value given in a
             truncation notice to read the next part.
         find: One or more literal words or phrases, separated by commas.
-            Matches are case-insensitive and searched from offset. Use this
+            Matches are case-insensitive and searched forward from offset. Use this
             on long pages to jump to any likely wording in the relevant passage.
+        position: Where to start reading: "first" (default) starts from the beginning,
+            "last" starts from the end (useful for conclusions, latest updates, etc.).
+            When position="last" and offset=0, returns the last 12,000 characters.
     """
     url = url.strip()
     parsed = urlparse(url)
@@ -113,8 +116,15 @@ def web_fetch(url: str, offset: int = 0, find: str = "") -> str:
         return "No readable text found. The page may need JavaScript; try another source."
 
     total = len(text)
-    start = max(offset, 0)
+    
+    # Handle position="last" - start from the end
+    if position == "last" and offset == 0:
+        start = max(total - _PAGE_CHARS, 0)
+    else:
+        start = max(offset, 0)
+    
     note = ""
+    
     if find:
         terms = [term.strip() for term in find.split(",") if term.strip()]
         if not terms:
@@ -122,27 +132,35 @@ def web_fetch(url: str, offset: int = 0, find: str = "") -> str:
         # Treat terms literally; sort longer terms first so a shorter prefix
         # does not mask a more informative alternative at the same position.
         pattern = "|".join(re.escape(term) for term in sorted(terms, key=len, reverse=True))
+        
+        # Always search forwards from start position
         matches = list(re.finditer(pattern, text[start:], flags=re.IGNORECASE))
         if not matches:
             return (
                 f"None of {terms!r} found from offset {start} (page has {total} characters). "
                 "Try a shorter term, or read the page without 'find'."
             )
+        
         hit_offsets = [start + match.start() for match in matches]
         hit_terms = [match.group() for match in matches]
         start = max(hit_offsets[0] - _FIND_BEFORE, 0)
+        
         listed = ", ".join(
-            f"{term!r} at {position}"
-            for term, position in zip(hit_terms[:10], hit_offsets[:10])
+            f"{term!r} at {pos}"
+            for term, pos in zip(hit_terms[:10], hit_offsets[:10])
         )
         if len(hit_offsets) > 10:
             listed += f", and {len(hit_offsets) - 10} more matches"
         note = f"\nMatches (first 10): {listed}. To continue, use offset={hit_offsets[0] + 1}."
+    
     if start >= total:
         return f"Offset {start} is past the end of the page ({total} characters)."
 
     end = min(start + _PAGE_CHARS, total)
-    result = f"URL: {url}\nCharacters {start}-{end} of {total}{note}\n\n{text[start:end]}"
+    position_note = " (from end)" if position == "last" and offset == 0 and not find else ""
+    result = f"URL: {url}\nCharacters {start}-{end} of {total}{position_note}{note}\n\n{text[start:end]}"
     if end < total:
         result += f"\n\n[Truncated. Call web_fetch again with offset={end} for more.]"
+    elif start > 0:
+        result += f"\n\n[End of page reached.]"
     return result
